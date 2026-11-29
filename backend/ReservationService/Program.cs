@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using ReservationService.Data;
+using ReservationService.Services;
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -11,6 +12,8 @@ builder.Services.AddOpenApi();
 
 builder.Services.AddDbContext<ReservationsDbContext>(options =>
     options.UseNpgsql(builder.Configuration.GetConnectionString("ReservationsDb")));
+
+builder.Services.AddScoped<ReservationValidator>();
 
 var app = builder.Build();
 
