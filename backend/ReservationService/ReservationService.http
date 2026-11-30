@@ -1,0 +1,11 @@
+@ReservationService_HostAddress = http://localhost:5063
+
+GET {{ReservationService_HostAddress}}/openapi/v1.json
+Accept: application/json
+
+###
+
+GET {{ReservationService_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###
