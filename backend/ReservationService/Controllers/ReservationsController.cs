@@ -32,7 +32,7 @@ public class ReservationsController : ControllerBase
         // Identitu uživatele posílá brána Traefik v hlavičce X-User-Id
         if (userId == null)
         {
-            return StatusCode(401, new { message = "Chybí identita uživatele (hlavička X-User-Id)." });
+            return Chyba(401, "MISSING_USER_IDENTITY", "Chybí identita uživatele (hlavička X-User-Id).");
         }
 
         try
@@ -43,7 +43,7 @@ public class ReservationsController : ControllerBase
             var check = await _validator.ValidateAsync(request.EquipmentID, request.Start, request.End, DateTime.Now);
             if (!check.IsValid)
             {
-                return StatusCode(check.StatusCode, new { message = check.Message });
+                return Chyba(check.StatusCode, check.Code, check.Message);
             }
 
             var reservation = new Reservation
@@ -98,8 +98,16 @@ public class ReservationsController : ControllerBase
         catch (Exception ex) when (IsSerializationFailure(ex))
         {
             // Jiná rezervace na stejný termín se uložila ve stejnou chvíli
-            return StatusCode(409, new { message = "Termín mezitím obsadila jiná rezervace. Zkuste to znovu." });
+            return Chyba(409, "RESERVATION_CONFLICT", "Termín mezitím obsadila jiná rezervace. Zkuste to znovu.");
         }
+    }
+
+    // Chybová odpověď ve formátu Problem Details + kód důvodu (formát podle wiki Rules)
+    private ObjectResult Chyba(int statusCode, string code, string message)
+    {
+        var result = Problem(title: message, statusCode: statusCode);
+        ((ProblemDetails)result.Value!).Extensions["code"] = code;
+        return result;
     }
 
     // PostgreSQL vrací kód 40001, když odmítne jednu ze dvou souběžných transakcí

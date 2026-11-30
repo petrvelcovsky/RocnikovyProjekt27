@@ -19,45 +19,45 @@ public class ReservationValidator
         // 1) Začátek musí být před koncem
         if (start >= end)
         {
-            return ReservationCheckResult.Fail(422, "Začátek rezervace musí být před jejím koncem.");
+            return ReservationCheckResult.Fail(422, "INVALID_TIME_RANGE", "Začátek rezervace musí být před jejím koncem.");
         }
 
         // 2) Rezervace musí začínat i končit ve stejný den
         if (start.Date != end.Date)
         {
-            return ReservationCheckResult.Fail(422, "Rezervace musí začínat i končit ve stejný den.");
+            return ReservationCheckResult.Fail(422, "MULTI_DAY_RESERVATION", "Rezervace musí začínat i končit ve stejný den.");
         }
 
         // 3) Krok slotu 1 hodina: začátek i konec na celou hodinu
         //    (spolu s bodem 1 tím je zaručena i minimální délka 1 hodina)
         if (!JeCelaHodina(start) || !JeCelaHodina(end))
         {
-            return ReservationCheckResult.Fail(422, "Rezervace musí začínat i končit na celou hodinu.");
+            return ReservationCheckResult.Fail(422, "NOT_WHOLE_HOUR", "Rezervace musí začínat i končit na celou hodinu.");
         }
 
         // 4) Rezervaci nelze vytvořit v minulosti
         if (start < now)
         {
-            return ReservationCheckResult.Fail(422, "Rezervaci nelze vytvořit v minulosti.");
+            return ReservationCheckResult.Fail(422, "RESERVATION_IN_PAST", "Rezervaci nelze vytvořit v minulosti.");
         }
 
         // 5) Zařízení musí existovat
         var equipment = await _db.Equipments.FirstOrDefaultAsync(e => e.ID == equipmentId);
         if (equipment == null)
         {
-            return ReservationCheckResult.Fail(404, "Zařízení neexistuje.");
+            return ReservationCheckResult.Fail(404, "EQUIPMENT_NOT_FOUND", "Zařízení neexistuje.");
         }
 
         // 6) Deaktivované zařízení nelze rezervovat
         if (!equipment.IsActive)
         {
-            return ReservationCheckResult.Fail(422, "Zařízení je deaktivované a nelze ho rezervovat.");
+            return ReservationCheckResult.Fail(422, "EQUIPMENT_INACTIVE", "Zařízení je deaktivované a nelze ho rezervovat.");
         }
 
         // 7) Předstih: nejvýše MaxAdvanceDays dní dopředu
         if (start.Date > now.Date.AddDays(equipment.MaxAdvanceDays))
         {
-            return ReservationCheckResult.Fail(422,
+            return ReservationCheckResult.Fail(422, "ADVANCE_LIMIT_EXCEEDED",
                 $"Zařízení lze rezervovat nejvýše {equipment.MaxAdvanceDays} dní dopředu.");
         }
 
@@ -69,12 +69,12 @@ public class ReservationValidator
 
         if (hours == null || !hours.IsEnabled)
         {
-            return ReservationCheckResult.Fail(422, "Zařízení v tento den není v provozu.");
+            return ReservationCheckResult.Fail(422, "NOT_OPERATING_DAY", "Zařízení v tento den není v provozu.");
         }
 
         if (TimeOnly.FromDateTime(start) < hours.StartTime || TimeOnly.FromDateTime(end) > hours.EndTime)
         {
-            return ReservationCheckResult.Fail(422,
+            return ReservationCheckResult.Fail(422, "OUTSIDE_OPERATING_HOURS",
                 $"Rezervace musí být v provozní době {hours.StartTime:HH:mm}–{hours.EndTime:HH:mm}.");
         }
 
@@ -85,7 +85,7 @@ public class ReservationValidator
 
         if (inUnavailability)
         {
-            return ReservationCheckResult.Fail(422, "Zařízení má v tomto čase odstávku.");
+            return ReservationCheckResult.Fail(422, "EQUIPMENT_UNAVAILABLE", "Zařízení má v tomto čase odstávku.");
         }
 
         // 10) Nesmí se překrývat s jinou rezervací ve stavu Pending nebo Approved
@@ -96,7 +96,7 @@ public class ReservationValidator
 
         if (collision)
         {
-            return ReservationCheckResult.Fail(409, "Termín koliduje s jinou rezervací.");
+            return ReservationCheckResult.Fail(409, "RESERVATION_CONFLICT", "Termín koliduje s jinou rezervací.");
         }
 
         return ReservationCheckResult.Ok();
