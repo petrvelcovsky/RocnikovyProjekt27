@@ -16,7 +16,7 @@ partial class ReservationsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261129183413_InitialCreate";
+    public override string LastMigrationId => "20261130184911_AddAdvanceApproverOutbox";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -46,6 +46,9 @@ partial class ReservationsDbContextModelSnapshot : ModelSnapshot
                 b.Property<int>("LaboratoryID")
                     .HasColumnType("integer");
 
+                b.Property<int>("MaxAdvanceDays")
+                    .HasColumnType("integer");
+
                 b.Property<string>("Name")
                     .IsRequired()
                     .HasMaxLength(50)
@@ -64,6 +67,19 @@ partial class ReservationsDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("TypeID");
 
                 b.ToTable("Equipment");
+            });
+
+        modelBuilder.Entity("ReservationService.Models.EquipmentApprover", b =>
+            {
+                b.Property<int>("EquipmentID")
+                    .HasColumnType("integer");
+
+                b.Property<int>("UserID")
+                    .HasColumnType("integer");
+
+                b.HasKey("EquipmentID", "UserID");
+
+                b.ToTable("EquipmentApprover");
             });
 
         modelBuilder.Entity("ReservationService.Models.EquipmentOperatingHours", b =>
@@ -174,6 +190,34 @@ partial class ReservationsDbContextModelSnapshot : ModelSnapshot
                 b.HasKey("ID");
 
                 b.ToTable("Laboratory");
+            });
+
+        modelBuilder.Entity("ReservationService.Models.OutboxMessage", b =>
+            {
+                var iD = b.Property<int>("ID")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("integer");
+
+                NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(iD);
+
+                b.Property<DateTime>("CreatedAt")
+                    .HasColumnType("timestamp without time zone");
+
+                b.Property<string>("EventType")
+                    .IsRequired()
+                    .HasMaxLength(100)
+                    .HasColumnType("character varying(100)");
+
+                b.Property<string>("Payload")
+                    .IsRequired()
+                    .HasColumnType("text");
+
+                b.Property<DateTime?>("ProcessedAt")
+                    .HasColumnType("timestamp without time zone");
+
+                b.HasKey("ID");
+
+                b.ToTable("OutboxMessages");
             });
 
         modelBuilder.Entity("ReservationService.Models.Reservation", b =>

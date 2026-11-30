@@ -7,6 +7,9 @@ namespace ReservationService.Tests;
 
 public class ReservationValidatorTests
 {
+    // Pevně daný "aktuální čas" – testy tak nezávisí na dni, kdy se spouští
+    private static readonly DateTime Nyni = new DateTime(2026, 11, 30, 10, 0, 0);
+
     // Úterý 1. 12. 2026 (pracovní den)
     private static readonly DateTime Utery = new DateTime(2026, 12, 1);
 
@@ -22,9 +25,9 @@ public class ReservationValidatorTests
         db.EquipmentTypes.Add(new EquipmentType { ID = 1, Name = "3D scanner" });
         db.Laboratories.Add(new Laboratory { ID = 1, Name = "Laboratoř Ostrava", Location = "Ostrava" });
 
-        // Zařízení 1 = aktivní, zařízení 2 = deaktivované
-        db.Equipments.Add(new Equipment { ID = 1, InventoryNumber = "COMET-001", Name = "COMET", TypeID = 1, LaboratoryID = 1, IsActive = true });
-        db.Equipments.Add(new Equipment { ID = 2, InventoryNumber = "COMET-002", Name = "COMET staré", TypeID = 1, LaboratoryID = 1, IsActive = false });
+        // Zařízení 1 = aktivní, zařízení 2 = deaktivované; obě lze rezervovat 30 dní dopředu
+        db.Equipments.Add(new Equipment { ID = 1, InventoryNumber = "COMET-001", Name = "COMET", TypeID = 1, LaboratoryID = 1, IsActive = true, MaxAdvanceDays = 30 });
+        db.Equipments.Add(new Equipment { ID = 2, InventoryNumber = "COMET-002", Name = "COMET staré", TypeID = 1, LaboratoryID = 1, IsActive = false, MaxAdvanceDays = 30 });
 
         // Provozní doba zařízení 1: pondělí až pátek 06:00–18:00
         for (int den = 1; den <= 5; den++)
@@ -46,14 +49,14 @@ public class ReservationValidatorTests
         db.Reservations.Add(new Reservation
         {
             UserID = 1, EquipmentID = 1, Start = Utery.AddHours(8), End = Utery.AddHours(12),
-            Status = ReservationStatus.Pending, CreatedAt = DateTime.Now
+            Status = ReservationStatus.Pending, CreatedAt = Nyni
         });
 
         // Zrušená rezervace v úterý 14:00–16:00 (Cancelled = neblokuje)
         db.Reservations.Add(new Reservation
         {
             UserID = 1, EquipmentID = 1, Start = Utery.AddHours(14), End = Utery.AddHours(16),
-            Status = ReservationStatus.Cancelled, CreatedAt = DateTime.Now
+            Status = ReservationStatus.Cancelled, CreatedAt = Nyni
         });
 
         db.SaveChanges();
@@ -63,7 +66,7 @@ public class ReservationValidatorTests
     // ---------- Překryvy intervalů (StartA < EndB && EndA > StartB) ----------
 
     [Theory]
-    [InlineData(10, 14, 409)]  // přesahuje konec existující rezervace (příklad z PDF)
+    [InlineData(10, 14, 409)]  // přesahuje konec existující rezervace (příklad z backlogu)
     [InlineData(6, 10, 409)]   // přesahuje začátek existující rezervace
     [InlineData(9, 11, 409)]   // celá uvnitř existující rezervace
     [InlineData(6, 14, 409)]   // obklopuje existující rezervaci
@@ -76,7 +79,7 @@ public class ReservationValidatorTests
         using var db = VytvorDatabazi();
         var validator = new ReservationValidator(db);
 
-        var vysledek = await validator.ValidateAsync(1, Utery.AddHours(odHodin), Utery.AddHours(doHodin));
+        var vysledek = await validator.ValidateAsync(1, Utery.AddHours(odHodin), Utery.AddHours(doHodin), Nyni);
 
         if (ocekavanyKod == 0)
         {
@@ -97,7 +100,7 @@ public class ReservationValidatorTests
         using var db = VytvorDatabazi();
         var validator = new ReservationValidator(db);
 
-        var vysledek = await validator.ValidateAsync(1, new DateTime(2026, 12, 3, 8, 0, 0), new DateTime(2026, 12, 3, 10, 0, 0));
+        var vysledek = await validator.ValidateAsync(1, new DateTime(2026, 12, 3, 8, 0, 0), new DateTime(2026, 12, 3, 10, 0, 0), Nyni);
 
         Assert.True(vysledek.IsValid);
     }
@@ -108,7 +111,7 @@ public class ReservationValidatorTests
         using var db = VytvorDatabazi();
         var validator = new ReservationValidator(db);
 
-        var vysledek = await validator.ValidateAsync(1, Utery.AddHours(10), Utery.AddHours(9));
+        var vysledek = await validator.ValidateAsync(1, Utery.AddHours(10), Utery.AddHours(9), Nyni);
 
         Assert.Equal(422, vysledek.StatusCode);
     }
@@ -119,7 +122,54 @@ public class ReservationValidatorTests
         using var db = VytvorDatabazi();
         var validator = new ReservationValidator(db);
 
-        var vysledek = await validator.ValidateAsync(1, new DateTime(2026, 12, 3, 16, 0, 0), new DateTime(2026, 12, 4, 8, 0, 0));
+        var vysledek = await validator.ValidateAsync(1, new DateTime(2026, 12, 3, 16, 0, 0), new DateTime(2026, 12, 4, 8, 0, 0), Nyni);
+
+        Assert.Equal(422, vysledek.StatusCode);
+    }
+
+    [Fact]
+    public async Task Rezervace_ne_na_celou_hodinu_vrati_422()
+    {
+        using var db = VytvorDatabazi();
+        var validator = new ReservationValidator(db);
+
+        var vysledek = await validator.ValidateAsync(1, new DateTime(2026, 12, 3, 8, 30, 0), new DateTime(2026, 12, 3, 10, 0, 0), Nyni);
+
+        Assert.Equal(422, vysledek.StatusCode);
+    }
+
+    [Fact]
+    public async Task Rezervace_v_minulosti_vrati_422()
+    {
+        using var db = VytvorDatabazi();
+        var validator = new ReservationValidator(db);
+
+        // dnes 08:00–09:00, ale "teď" je 10:00
+        var vysledek = await validator.ValidateAsync(1, new DateTime(2026, 11, 30, 8, 0, 0), new DateTime(2026, 11, 30, 9, 0, 0), Nyni);
+
+        Assert.Equal(422, vysledek.StatusCode);
+    }
+
+    [Fact]
+    public async Task Rezervace_presne_na_hranici_predstihu_projde()
+    {
+        using var db = VytvorDatabazi();
+        var validator = new ReservationValidator(db);
+
+        // 30. 11. + 30 dní = středa 30. 12. 2026 → ještě povoleno
+        var vysledek = await validator.ValidateAsync(1, new DateTime(2026, 12, 30, 8, 0, 0), new DateTime(2026, 12, 30, 10, 0, 0), Nyni);
+
+        Assert.True(vysledek.IsValid);
+    }
+
+    [Fact]
+    public async Task Rezervace_za_hranici_predstihu_vrati_422()
+    {
+        using var db = VytvorDatabazi();
+        var validator = new ReservationValidator(db);
+
+        // čtvrtek 31. 12. 2026 = 31 dní dopředu → už nepovoleno
+        var vysledek = await validator.ValidateAsync(1, new DateTime(2026, 12, 31, 8, 0, 0), new DateTime(2026, 12, 31, 10, 0, 0), Nyni);
 
         Assert.Equal(422, vysledek.StatusCode);
     }
@@ -130,7 +180,7 @@ public class ReservationValidatorTests
         using var db = VytvorDatabazi();
         var validator = new ReservationValidator(db);
 
-        var vysledek = await validator.ValidateAsync(99, Utery.AddHours(8), Utery.AddHours(9));
+        var vysledek = await validator.ValidateAsync(99, Utery.AddHours(8), Utery.AddHours(9), Nyni);
 
         Assert.Equal(404, vysledek.StatusCode);
     }
@@ -141,7 +191,7 @@ public class ReservationValidatorTests
         using var db = VytvorDatabazi();
         var validator = new ReservationValidator(db);
 
-        var vysledek = await validator.ValidateAsync(2, Utery.AddHours(8), Utery.AddHours(9));
+        var vysledek = await validator.ValidateAsync(2, Utery.AddHours(8), Utery.AddHours(9), Nyni);
 
         Assert.Equal(422, vysledek.StatusCode);
     }
@@ -153,7 +203,7 @@ public class ReservationValidatorTests
         var validator = new ReservationValidator(db);
 
         // sobota 5. 12. 2026
-        var vysledek = await validator.ValidateAsync(1, new DateTime(2026, 12, 5, 8, 0, 0), new DateTime(2026, 12, 5, 10, 0, 0));
+        var vysledek = await validator.ValidateAsync(1, new DateTime(2026, 12, 5, 8, 0, 0), new DateTime(2026, 12, 5, 10, 0, 0), Nyni);
 
         Assert.Equal(422, vysledek.StatusCode);
     }
@@ -164,7 +214,7 @@ public class ReservationValidatorTests
         using var db = VytvorDatabazi();
         var validator = new ReservationValidator(db);
 
-        var vysledek = await validator.ValidateAsync(1, new DateTime(2026, 12, 2, 17, 0, 0), new DateTime(2026, 12, 2, 19, 0, 0));
+        var vysledek = await validator.ValidateAsync(1, new DateTime(2026, 12, 2, 17, 0, 0), new DateTime(2026, 12, 2, 19, 0, 0), Nyni);
 
         Assert.Equal(422, vysledek.StatusCode);
     }
@@ -175,7 +225,7 @@ public class ReservationValidatorTests
         using var db = VytvorDatabazi();
         var validator = new ReservationValidator(db);
 
-        var vysledek = await validator.ValidateAsync(1, new DateTime(2026, 12, 9, 10, 0, 0), new DateTime(2026, 12, 9, 11, 0, 0));
+        var vysledek = await validator.ValidateAsync(1, new DateTime(2026, 12, 9, 10, 0, 0), new DateTime(2026, 12, 9, 11, 0, 0), Nyni);
 
         Assert.Equal(422, vysledek.StatusCode);
     }

@@ -1,4 +1,5 @@
 using System.Data;
+using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
@@ -6,7 +7,6 @@ using ReservationService.Data;
 using ReservationService.Dtos;
 using ReservationService.Models;
 using ReservationService.Services;
-
 
 namespace ReservationService.Controllers;
 
@@ -37,10 +37,10 @@ public class ReservationsController : ControllerBase
 
         try
         {
-            // Kontrola i uložení proběhnou v jedné transakci (ochrana proti souběhu)
+            // Kontrola, uložení rezervace i zápis události proběhnou v jedné transakci
             await using var transaction = await _db.Database.BeginTransactionAsync(IsolationLevel.Serializable);
 
-            var check = await _validator.ValidateAsync(request.EquipmentID, request.Start, request.End);
+            var check = await _validator.ValidateAsync(request.EquipmentID, request.Start, request.End, DateTime.Now);
             if (!check.IsValid)
             {
                 return StatusCode(check.StatusCode, new { message = check.Message });
@@ -58,7 +58,39 @@ public class ReservationsController : ControllerBase
             };
 
             _db.Reservations.Add(reservation);
+            await _db.SaveChangesAsync();   // tady rezervace dostane své ID
+
+            // Událost ReservationCreated do Outboxu (payload podle wiki)
+            var equipmentName = await _db.Equipments
+                .Where(e => e.ID == reservation.EquipmentID)
+                .Select(e => e.Name)
+                .FirstAsync();
+
+            var approverIds = await _db.EquipmentApprovers
+                .Where(a => a.EquipmentID == reservation.EquipmentID)
+                .Select(a => a.UserID)
+                .ToListAsync();
+
+            var payload = new
+            {
+                ReservationID = reservation.ID,
+                reservation.UserID,
+                reservation.EquipmentID,
+                EquipmentName = equipmentName,
+                ApproverIDs = approverIds,
+                reservation.Start,
+                reservation.End
+            };
+
+            _db.OutboxMessages.Add(new OutboxMessage
+            {
+                EventType = "ReservationCreated",
+                Payload = JsonSerializer.Serialize(payload),
+                CreatedAt = DateTime.Now
+            });
             await _db.SaveChangesAsync();
+
+            // Teprve teď se vše potvrdí najednou – buď rezervace i událost, nebo nic
             await transaction.CommitAsync();
 
             return StatusCode(201, reservation);   // 201 Created

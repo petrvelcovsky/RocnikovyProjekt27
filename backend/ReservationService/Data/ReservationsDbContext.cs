@@ -16,6 +16,8 @@ public class ReservationsDbContext : DbContext
     public DbSet<EquipmentOperatingHours> EquipmentOperatingHours => Set<EquipmentOperatingHours>();
     public DbSet<EquipmentUnavailability> EquipmentUnavailabilities => Set<EquipmentUnavailability>();
     public DbSet<Reservation> Reservations => Set<Reservation>();
+    public DbSet<EquipmentApprover> EquipmentApprovers => Set<EquipmentApprover>();
+    public DbSet<OutboxMessage> OutboxMessages => Set<OutboxMessage>();
 
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
     {
@@ -67,5 +69,11 @@ public class ReservationsDbContext : DbContext
         modelBuilder.Entity<Reservation>()
             .HasOne<Equipment>().WithMany().HasForeignKey(r => r.EquipmentID)
             .OnDelete(DeleteBehavior.NoAction);
-    }
+        
+        // EquipmentApprover – složený PK (wiki), UserID je logický odkaz do Auth DB
+        modelBuilder.Entity<EquipmentApprover>().ToTable("EquipmentApprover");
+        modelBuilder.Entity<EquipmentApprover>().HasKey(a => new { a.EquipmentID, a.UserID });
+
+        // OutboxMessages – technická tabulka pro události
+        modelBuilder.Entity<OutboxMessage>().ToTable("OutboxMessages");}
 }

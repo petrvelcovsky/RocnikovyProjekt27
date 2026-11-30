@@ -13,7 +13,8 @@ public class ReservationValidator
         _db = db;
     }
 
-    public async Task<ReservationCheckResult> ValidateAsync(int equipmentId, DateTime start, DateTime end)
+    // now = aktuální čas. Předává se zvenku, aby šly testy psát s pevným datem.
+    public async Task<ReservationCheckResult> ValidateAsync(int equipmentId, DateTime start, DateTime end, DateTime now)
     {
         // 1) Začátek musí být před koncem
         if (start >= end)
@@ -27,20 +28,40 @@ public class ReservationValidator
             return ReservationCheckResult.Fail(422, "Rezervace musí začínat i končit ve stejný den.");
         }
 
-        // 3) Zařízení musí existovat
+        // 3) Krok slotu 1 hodina: začátek i konec na celou hodinu
+        //    (spolu s bodem 1 tím je zaručena i minimální délka 1 hodina)
+        if (!JeCelaHodina(start) || !JeCelaHodina(end))
+        {
+            return ReservationCheckResult.Fail(422, "Rezervace musí začínat i končit na celou hodinu.");
+        }
+
+        // 4) Rezervaci nelze vytvořit v minulosti
+        if (start < now)
+        {
+            return ReservationCheckResult.Fail(422, "Rezervaci nelze vytvořit v minulosti.");
+        }
+
+        // 5) Zařízení musí existovat
         var equipment = await _db.Equipments.FirstOrDefaultAsync(e => e.ID == equipmentId);
         if (equipment == null)
         {
             return ReservationCheckResult.Fail(404, "Zařízení neexistuje.");
         }
 
-        // 4) Deaktivované zařízení nelze rezervovat
+        // 6) Deaktivované zařízení nelze rezervovat
         if (!equipment.IsActive)
         {
             return ReservationCheckResult.Fail(422, "Zařízení je deaktivované a nelze ho rezervovat.");
         }
 
-        // 5) Provozní doba pro daný den (wiki: 1 = pondělí … 7 = neděle)
+        // 7) Předstih: nejvýše MaxAdvanceDays dní dopředu
+        if (start.Date > now.Date.AddDays(equipment.MaxAdvanceDays))
+        {
+            return ReservationCheckResult.Fail(422,
+                $"Zařízení lze rezervovat nejvýše {equipment.MaxAdvanceDays} dní dopředu.");
+        }
+
+        // 8) Provozní doba pro daný den (wiki: 1 = pondělí … 7 = neděle)
         int day = start.DayOfWeek == DayOfWeek.Sunday ? 7 : (int)start.DayOfWeek;
 
         var hours = await _db.EquipmentOperatingHours
@@ -57,7 +78,7 @@ public class ReservationValidator
                 $"Rezervace musí být v provozní době {hours.StartTime:HH:mm}–{hours.EndTime:HH:mm}.");
         }
 
-        // 6) Nesmí zasahovat do odstávky (překryv: StartA < EndB && EndA > StartB)
+        // 9) Nesmí zasahovat do odstávky (překryv: StartA < EndB && EndA > StartB)
         bool inUnavailability = await _db.EquipmentUnavailabilities.AnyAsync(u =>
             u.EquipmentID == equipmentId &&
             start < u.End && end > u.Start);
@@ -67,7 +88,7 @@ public class ReservationValidator
             return ReservationCheckResult.Fail(422, "Zařízení má v tomto čase odstávku.");
         }
 
-        // 7) Nesmí se překrývat s jinou rezervací ve stavu Pending nebo Approved
+        // 10) Nesmí se překrývat s jinou rezervací ve stavu Pending nebo Approved
         bool collision = await _db.Reservations.AnyAsync(r =>
             r.EquipmentID == equipmentId &&
             (r.Status == ReservationStatus.Pending || r.Status == ReservationStatus.Approved) &&
@@ -79,5 +100,10 @@ public class ReservationValidator
         }
 
         return ReservationCheckResult.Ok();
+    }
+
+    private static bool JeCelaHodina(DateTime cas)
+    {
+        return cas.Minute == 0 && cas.Second == 0 && cas.Millisecond == 0;
     }
 }

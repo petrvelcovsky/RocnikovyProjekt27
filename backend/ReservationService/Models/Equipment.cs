@@ -15,4 +15,5 @@ public class Equipment
     public int TypeID { get; set; }
     public int LaboratoryID { get; set; }
     public bool IsActive { get; set; }
+    public int MaxAdvanceDays { get; set; }   // kolik dní dopředu lze rezervovat
 }
